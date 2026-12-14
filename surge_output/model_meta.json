@@ -1,0 +1,93 @@
+{
+  "best_model": "Linear Regression",
+  "numeric": [
+    "distance",
+    "hour",
+    "dayofweek",
+    "day",
+    "month",
+    "is_weekend",
+    "is_rush",
+    "is_raining",
+    "temp",
+    "clouds",
+    "pressure",
+    "rain",
+    "humidity",
+    "wind"
+  ],
+  "categorical": [
+    "source",
+    "destination",
+    "name"
+  ],
+  "levels": [
+    1.0,
+    1.25,
+    1.5,
+    1.75,
+    2.0,
+    2.5,
+    3.0
+  ],
+  "choices": {
+    "source": [
+      "Back Bay",
+      "Beacon Hill",
+      "Boston University",
+      "Fenway",
+      "Financial District",
+      "Haymarket Square",
+      "North End",
+      "North Station",
+      "Northeastern University",
+      "South Station",
+      "Theatre District",
+      "West End"
+    ],
+    "destination": [
+      "Back Bay",
+      "Beacon Hill",
+      "Boston University",
+      "Fenway",
+      "Financial District",
+      "Haymarket Square",
+      "North End",
+      "North Station",
+      "Northeastern University",
+      "South Station",
+      "Theatre District",
+      "West End"
+    ],
+    "name": [
+      "Lux",
+      "Lux Black",
+      "Lux Black XL",
+      "Lyft",
+      "Lyft XL",
+      "Shared"
+    ]
+  },
+  "defaults": {
+    "distance": 2.15,
+    "hour": 12.0,
+    "dayofweek": 4.0,
+    "day": 16.0,
+    "month": 12.0,
+    "is_weekend": 0.0,
+    "is_rush": 0.0,
+    "is_raining": 0.0,
+    "temp": 39.47,
+    "clouds": 0.8,
+    "pressure": 1021.66,
+    "rain": 0.007,
+    "humidity": 0.73,
+    "wind": 6.93
+  },
+  "metrics": {
+    "MSE": 0.01986864868266702,
+    "RMSE": 0.140956194197584,
+    "MAE": 0.06643860429528345,
+    "R2": 0.02574348391517378
+  }
+}
