@@ -1,20 +1,69 @@
-# ============================================================
-# RIDE SURGE MULTIPLIER PREDICTOR
-# STREAMLIT APPLICATION
-# ============================================================
-
-# ============================================================
-# 1. ABD ELRAHMAN KHALED
-# APPLICATION SETUP + MODEL LOADING
-# ============================================================
-
 from pathlib import Path
 import json
-
+import sys
 import joblib
 import pandas as pd
+import numpy as np
 import streamlit as st
 
+from datetime import date, time
+from sklearn.base import BaseEstimator, TransformerMixin
+
+
+# =====================================================
+# 1. IQR CLIPPER
+# =====================================================
+
+class IQRClipper(BaseEstimator, TransformerMixin):
+
+    def __init__(self, columns=None, factor=1.5):
+        self.columns = columns
+        self.factor = factor
+
+    def fit(self, X, y=None):
+
+        self.bounds_ = {}
+
+        for column in self.columns or []:
+
+            if column not in X.columns:
+                continue
+
+            q1 = X[column].quantile(0.25)
+            q3 = X[column].quantile(0.75)
+
+            iqr = q3 - q1
+
+            lower = q1 - self.factor * iqr
+            upper = q3 + self.factor * iqr
+
+            self.bounds_[column] = (lower, upper)
+
+        return self
+
+    def transform(self, X):
+
+        X = X.copy()
+
+        for column, (lower, upper) in self.bounds_.items():
+
+            if column in X.columns:
+
+                X[column] = X[column].clip(
+                    lower=lower,
+                    upper=upper
+                )
+
+        return X
+
+
+# حل مشكلة تحميل IQRClipper من joblib
+sys.modules["__main__"].IQRClipper = IQRClipper
+
+
+# =====================================================
+# 2. PROJECT PATHS
+# =====================================================
 
 PROJECT_DIR = Path(__file__).resolve().parent
 
@@ -25,220 +74,177 @@ MODEL_PATH = OUTPUT_DIR / "surge_model.joblib"
 INFO_PATH = OUTPUT_DIR / "model_meta.json"
 
 
+# =====================================================
+# 3. PAGE CONFIGURATION
+# =====================================================
+
 st.set_page_config(
-    page_title="Ride Surge Multiplier Predictor",
+    page_title="Lyft Surge Predictor",
     page_icon="🚕",
-    layout="centered"
+    layout="wide"
 )
 
+
+# =====================================================
+# 4. LOAD MODEL AND METADATA
+# =====================================================
 
 @st.cache_resource
 def load_model():
 
-    if not MODEL_PATH.exists():
-        return None, None
-
-    if not INFO_PATH.exists():
-        return None, None
-
     model = joblib.load(MODEL_PATH)
 
-    with open(
-        INFO_PATH,
-        "r",
-        encoding="utf-8"
-    ) as file:
-
+    with open(INFO_PATH, "r", encoding="utf-8") as file:
         metadata = json.load(file)
 
     return model, metadata
 
 
-model, metadata = load_model()
+try:
 
+    if not MODEL_PATH.exists():
+        st.error(f"Model file not found: {MODEL_PATH}")
+        st.stop()
 
-if model is None or metadata is None:
+    if not INFO_PATH.exists():
+        st.error(f"Metadata file not found: {INFO_PATH}")
+        st.stop()
 
-    st.error(
-        "Model files were not found. "
-        "Please run train_model.py first."
-    )
+    model, metadata = load_model()
 
+except Exception as error:
+
+    st.error("Model Loading Error")
+    st.exception(error)
     st.stop()
 
 
-numeric_features = metadata.get("numeric", [])
+# =====================================================
+# 5. METADATA
+# =====================================================
 
-categorical_features = metadata.get("categorical", [])
+NUMERIC_FEATURES = metadata.get("numeric", [])
 
-defaults = metadata.get("defaults", {})
+CATEGORICAL_FEATURES = metadata.get("categorical", [])
 
-choices = metadata.get("choices", {})
+DEFAULTS = metadata.get("defaults", {})
 
-metrics = metadata.get("metrics", {})
+CHOICES = metadata.get("choices", {})
 
-best_model = metadata.get("best_model", "Unknown")
+METRICS = metadata.get("metrics", {})
 
-surge_levels = metadata.get("levels", [1.0, 1.25, 1.5, 1.75, 2.0])
+BEST_MODEL = metadata.get("best_model", "Random Forest")
+
+LEVELS = metadata.get(
+    "levels",
+    [1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]
+)
 
 
-# ============================================================
-# APPLICATION DESIGN
-# ============================================================
+# =====================================================
+# 6. HELPER FUNCTIONS
+# =====================================================
+
+def get_default(feature, fallback):
+
+    value = DEFAULTS.get(feature, fallback)
+
+    if value is None:
+        return fallback
+
+    return value
+
+
+def get_choices(feature, fallback):
+
+    values = CHOICES.get(feature, fallback)
+
+    if not isinstance(values, list) or len(values) == 0:
+        return fallback
+
+    return values
+
+
+def get_metric(name):
+
+    value = METRICS.get(name)
+
+    if isinstance(value, dict):
+
+        for key in ["test", "Test", "value"]:
+            if key in value:
+                return value[key]
+
+        return None
+
+    return value
+
+
+# =====================================================
+# 7. APP HEADER
+# =====================================================
+
+st.title("🚕 Lyft Surge Multiplier Predictor")
 
 st.markdown(
     """
-    <style>
+    ### Predict ride surge pricing using Machine Learning.
 
-    .main-title {
-        text-align: center;
-        font-size: 32px;
-        font-weight: bold;
-        margin-bottom: 5px;
-    }
-
-    .subtitle {
-        text-align: center;
-        color: gray;
-        font-size: 15px;
-        margin-bottom: 25px;
-    }
-
-    .section-title {
-        font-size: 22px;
-        font-weight: bold;
-        margin-top: 15px;
-        margin-bottom: 10px;
-    }
-
-    div.stButton > button {
-        width: 100%;
-        height: 48px;
-        font-size: 17px;
-        font-weight: bold;
-    }
-
-    </style>
-    """,
-    unsafe_allow_html=True
+    Enter your trip information and weather conditions
+    to estimate the expected surge multiplier.
+    """
 )
-
-
-# ============================================================
-# 2. ZIAD ASHRAF
-# APPLICATION HEADER + MODEL INFORMATION
-# ============================================================
-
-st.markdown(
-    '<div class="main-title">'
-    '🚕 Ride Surge Multiplier Predictor'
-    '</div>',
-    unsafe_allow_html=True
-)
-
-st.markdown(
-    '<div class="subtitle">'
-    'Machine Learning Based Lyft Surge Prediction'
-    '</div>',
-    unsafe_allow_html=True
-)
-
-
-with st.expander("Model Information"):
-
-    st.write("**Best Model:**", best_model)
-
-    st.write(
-        "**Numeric Features:**",
-        len(numeric_features)
-    )
-
-    st.write(
-        "**Categorical Features:**",
-        len(categorical_features)
-    )
-
 
 st.divider()
 
 
-# ============================================================
-# 3. OMAR AHMED GOMAA
-# HELPER FUNCTIONS
-# ============================================================
+# =====================================================
+# 8. SIDEBAR
+# =====================================================
 
-def get_options(column, fallback):
+st.sidebar.title("🚕 Trip Information")
 
-    values = choices.get(column, [])
-
-    values = [
-        str(value)
-        for value in values
-        if value is not None
-    ]
-
-    if not values:
-        return fallback
-
-    return sorted(set(values))
-
-
-def get_default(column, fallback):
-
-    value = defaults.get(column, fallback)
-
-    try:
-        value = float(value)
-
-        if pd.isna(value):
-            return fallback
-
-        return value
-
-    except (TypeError, ValueError):
-
-        return fallback
-
-
-def get_metric(metric_name):
-
-    value = metrics.get(metric_name)
-
-    if value is None:
-        return None
-
-    try:
-        return float(value)
-
-    except (TypeError, ValueError):
-
-        return None
-
-
-# ============================================================
-# 4. MAHMOUD
-# TRIP INFORMATION
-# ============================================================
-
-st.markdown(
-    '<div class="section-title">📍 Trip Information</div>',
-    unsafe_allow_html=True
+st.sidebar.markdown(
+    "Enter the information about your trip."
 )
 
 
-source_options = get_options(
+# =====================================================
+# 9. TRIP INPUTS
+# =====================================================
+
+sources = get_choices(
     "source",
-    ["Haymarket Square"]
+    [
+        "Haymarket Square",
+        "Back Bay",
+        "North End",
+        "North Station",
+        "Beacon Hill",
+        "Boston University",
+        "Fenway",
+        "South Station",
+        "Theatre District",
+        "West End",
+        "Financial District"
+    ]
 )
 
-destination_options = get_options(
+destinations = get_choices(
     "destination",
-    ["North Station"]
+    sources
 )
 
-ride_options = get_options(
+ride_names = get_choices(
     "name",
-    ["Lyft", "Lyft XL", "Lux", "Lux Black", "Lux Black XL"]
+    [
+        "Lyft",
+        "Lyft XL",
+        "Lux",
+        "Lux Black",
+        "Lux Black XL",
+        "Shared"
+    ]
 )
 
 
@@ -246,207 +252,146 @@ col1, col2 = st.columns(2)
 
 
 with col1:
+
+    st.subheader("📍 Trip Details")
 
     source = st.selectbox(
         "Pickup Location",
-        source_options
+        sources
     )
-
-
-with col2:
 
     destination = st.selectbox(
-        "Drop-off Location",
-        destination_options
+        "Destination",
+        destinations
     )
 
-
-col1, col2 = st.columns(2)
-
-
-with col1:
-
-    ride_type = st.selectbox(
+    ride_name = st.selectbox(
         "Ride Type",
-        ride_options
+        ride_names
     )
-
-
-with col2:
 
     distance = st.number_input(
         "Distance (miles)",
         min_value=0.1,
         max_value=100.0,
-        value=float(
-            get_default("distance", 2.5)
-        ),
+        value=float(get_default("distance", 2.0)),
         step=0.1
     )
 
 
-# ============================================================
-# 5. AHMED HAMDY
-# TIME INFORMATION
-# ============================================================
+with col2:
+
+    st.subheader("🕒 Date and Time")
+
+    selected_date = st.date_input(
+        "Trip Date",
+        value=date.today()
+    )
+
+    selected_time = st.time_input(
+        "Trip Time",
+        value=time(12, 0)
+    )
+
+    hour = selected_time.hour
+
+    day = selected_date.day
+
+    month = selected_date.month
+
+    dayofweek = selected_date.weekday()
+
+    is_weekend = int(dayofweek >= 5)
+
+    is_rush = int(
+        hour in [7, 8, 9, 16, 17, 18, 19]
+    )
+
 
 st.divider()
 
-st.markdown(
-    '<div class="section-title">🕒 Time Information</div>',
-    unsafe_allow_html=True
-)
+
+# =====================================================
+# 10. WEATHER INPUTS
+# =====================================================
+
+st.subheader("🌦️ Weather Information")
+
+weather_col1, weather_col2, weather_col3, weather_col4 = st.columns(4)
 
 
-weekdays = [
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-    "Sunday"
-]
-
-
-col1, col2 = st.columns(2)
-
-
-with col1:
-
-    hour = st.slider(
-        "Hour",
-        min_value=0,
-        max_value=23,
-        value=int(
-            get_default("hour", 14)
-        )
-    )
-
-
-with col2:
-
-    weekday = st.selectbox(
-        "Weekday",
-        weekdays
-    )
-
-
-col1, col2 = st.columns(2)
-
-
-with col1:
-
-    month = st.number_input(
-        "Month",
-        min_value=1,
-        max_value=12,
-        value=int(
-            get_default("month", 6)
-        )
-    )
-
-
-with col2:
-
-    day = st.number_input(
-        "Day",
-        min_value=1,
-        max_value=31,
-        value=int(
-            get_default("day", 15)
-        )
-    )
-
-
-dayofweek = weekdays.index(weekday)
-
-is_weekend = int(dayofweek >= 5)
-
-is_rush = int(
-    hour in [7, 8, 9, 16, 17, 18, 19]
-)
-
-
-# ============================================================
-# WEATHER INFORMATION
-# ============================================================
-
-st.divider()
-
-st.markdown(
-    '<div class="section-title">🌦️ Weather Information</div>',
-    unsafe_allow_html=True
-)
-
-
-col1, col2 = st.columns(2)
-
-
-with col1:
+with weather_col1:
 
     temp = st.number_input(
         "Temperature",
-        value=float(
-            get_default("temp", 15.0)
-        )
+        value=float(get_default("temp", 15.0))
     )
 
-    clouds = st.number_input(
-        "Clouds (%)",
+    humidity = st.number_input(
+        "Humidity",
         min_value=0.0,
         max_value=100.0,
-        value=float(
-            get_default("clouds", 30.0)
-        )
+        value=float(get_default("humidity", 60.0))
+    )
+
+
+with weather_col2:
+
+    clouds = st.number_input(
+        "Clouds",
+        min_value=0.0,
+        max_value=100.0,
+        value=float(get_default("clouds", 40.0))
     )
 
     pressure = st.number_input(
         "Pressure",
-        min_value=0.0,
-        value=float(
-            get_default("pressure", 1010.0)
-        )
+        value=float(get_default("pressure", 1010.0))
     )
 
 
-with col2:
+with weather_col3:
 
     rain = st.number_input(
         "Rain",
         min_value=0.0,
-        value=float(
-            get_default("rain", 0.0)
-        )
-    )
-
-    humidity = st.number_input(
-        "Humidity (%)",
-        min_value=0.0,
-        max_value=100.0,
-        value=float(
-            get_default("humidity", 60.0)
-        )
+        value=float(get_default("rain", 0.0))
     )
 
     wind = st.number_input(
-        "Wind",
+        "Wind Speed",
         min_value=0.0,
-        value=float(
-            get_default("wind", 5.0)
-        )
+        value=float(get_default("wind", 5.0))
+    )
+
+
+with weather_col4:
+
+    st.metric(
+        "Weekend",
+        "Yes" if is_weekend else "No"
+    )
+
+    st.metric(
+        "Rush Hour",
+        "Yes" if is_rush else "No"
     )
 
 
 is_raining = int(rain > 0)
 
 
-# ============================================================
-# 6. MOSTAFA
-# FEATURE ENGINEERING + CREATE INPUT DATAFRAME
-# ============================================================
+st.divider()
 
-def create_input_dataframe():
+
+# =====================================================
+# 11. CREATE INPUT DATA
+# =====================================================
+
+if st.button(
+    "🚀 Predict Surge Multiplier",
+    use_container_width=True
+):
 
     input_values = {
 
@@ -482,268 +427,253 @@ def create_input_dataframe():
 
         "destination": destination,
 
-        "name": ride_type
+        "name": ride_name,
 
+        "cab_type": "Lyft"
     }
 
 
-    # Handle optional categorical features.
+    # إضافة أي خصائص أخرى موجودة في Metadata
 
-    if "cab_type" in categorical_features:
-
-        input_values["cab_type"] = "Lyft"
-
-
-    # Handle optional numeric features.
-
-    for feature in numeric_features:
+    for feature in NUMERIC_FEATURES:
 
         if feature not in input_values:
 
             input_values[feature] = get_default(
                 feature,
-                0.0
+                0
             )
 
 
-    # Create DataFrame using model feature order.
+    for feature in CATEGORICAL_FEATURES:
+
+        if feature not in input_values:
+
+            input_values[feature] = get_default(
+                feature,
+                "Unknown"
+            )
+
+
+    # ترتيب الأعمدة بنفس ترتيب التدريب
 
     all_features = (
-        numeric_features
-        + categorical_features
+        NUMERIC_FEATURES +
+        CATEGORICAL_FEATURES
     )
 
-    input_data = {
-        feature: input_values[feature]
-        for feature in all_features
-    }
+    if not all_features:
+
+        st.error(
+            "No features found in model metadata."
+        )
+
+        st.stop()
+
 
     input_df = pd.DataFrame(
-        [input_data],
+        [input_values],
         columns=all_features
     )
 
-    return input_df
 
-
-# ============================================================
-# 7. ZIAD ASHRAF
-# PREDICTION + RESULT INTERPRETATION
-# ============================================================
-
-st.divider()
-
-predict_button = st.button(
-    "🚀 Predict Surge Multiplier",
-    use_container_width=True
-)
-
-
-if predict_button:
+    # =================================================
+    # 12. MODEL PREDICTION
+    # =================================================
 
     try:
 
-        input_df = create_input_dataframe()
+        prediction = model.predict(input_df)
 
+        surge_prediction = float(prediction[0])
 
-        # Make prediction.
-
-        prediction = float(
-            model.predict(input_df)[0]
-        )
-
-
-        # Surge multiplier cannot be below 1.0.
-
-        prediction = max(
+        surge_prediction = max(
             1.0,
-            prediction
+            surge_prediction
         )
 
 
-        # Find closest real surge level.
+        # =============================================
+        # 13. FIND CLOSEST SURGE LEVEL
+        # =============================================
 
         closest_level = min(
-            surge_levels,
-            key=lambda level: abs(
-                float(level) - prediction
-            )
+            LEVELS,
+            key=lambda x: abs(float(x) - surge_prediction)
         )
 
+
+        # =============================================
+        # 14. DISPLAY RESULTS
+        # =============================================
+
+        st.success("Prediction Completed Successfully!")
 
         st.divider()
 
-        st.subheader(
-            "Prediction Result"
-        )
+        result_col1, result_col2 = st.columns(2)
 
 
-        st.success(
-            f"Predicted Surge Multiplier: "
-            f"{prediction:.2f}x"
-        )
+        with result_col1:
+
+            st.metric(
+                "Predicted Surge Multiplier",
+                f"{surge_prediction:.2f}x"
+            )
 
 
-        st.info(
-            f"Closest Surge Level: "
-            f"{float(closest_level):.2f}x"
-        )
+        with result_col2:
+
+            st.metric(
+                "Closest Surge Level",
+                f"{float(closest_level):.2f}x"
+            )
 
 
-        # Surge interpretation.
+        # =============================================
+        # 15. INTERPRETATION
+        # =============================================
 
-        if prediction <= 1.05:
+        st.subheader("📊 Prediction Interpretation")
 
-            st.success(
+        if surge_prediction <= 1.0:
+
+            st.info(
                 "Normal pricing. No significant surge detected."
             )
 
-        elif prediction <= 1.50:
+        elif surge_prediction <= 1.25:
+
+            st.success(
+                "Low surge pricing."
+            )
+
+        elif surge_prediction <= 1.5:
 
             st.warning(
-                "Moderate surge pricing is expected."
+                "Moderate surge pricing."
             )
 
         else:
 
             st.error(
-                "High surge pricing is expected."
+                "High surge pricing."
             )
 
 
-        # ====================================================
-        # TRIP SUMMARY
-        # ====================================================
+        # =============================================
+        # 16. TRIP SUMMARY
+        # =============================================
 
-        st.subheader(
-            "Trip Summary"
-        )
+        st.subheader("📋 Trip Summary")
 
+        summary_col1, summary_col2 = st.columns(2)
 
-        summary = pd.DataFrame({
+        with summary_col1:
 
-            "Information": [
+            st.write(f"**Pickup:** {source}")
 
-                "Pickup Location",
+            st.write(f"**Destination:** {destination}")
 
-                "Drop-off Location",
+            st.write(f"**Ride Type:** {ride_name}")
 
-                "Ride Type",
-
-                "Distance",
-
-                "Hour",
-
-                "Weekday",
-
-                "Temperature",
-
-                "Rain"
-
-            ],
-
-            "Value": [
-
-                source,
-
-                destination,
-
-                ride_type,
-
-                f"{distance:.2f} miles",
-
-                f"{hour}:00",
-
-                weekday,
-
-                f"{temp:.2f}",
-
-                f"{rain:.2f}"
-
-            ]
-
-        })
+            st.write(f"**Distance:** {distance} miles")
 
 
-        st.dataframe(
-            summary,
-            hide_index=True,
-            width="stretch"
-        )
+        with summary_col2:
+
+            st.write(f"**Date:** {selected_date}")
+
+            st.write(f"**Time:** {selected_time}")
+
+            st.write(f"**Temperature:** {temp}")
+
+            st.write(f"**Rain:** {rain}")
 
 
-        # ====================================================
-        # MODEL EVALUATION
-        # ====================================================
+        # =============================================
+        # 17. MODEL PERFORMANCE
+        # =============================================
 
-        st.subheader(
-            "Model Evaluation"
-        )
+        st.divider()
 
+        st.subheader("🤖 Model Performance")
 
-        metric_columns = st.columns(4)
-
-
-        metric_names = [
-            "RMSE",
-            "MAE",
-            "R2",
-            "MSE"
-        ]
+        st.write(f"**Best Model:** {BEST_MODEL}")
 
 
-        for index, metric_name in enumerate(
-            metric_names
-        ):
+        metric_col1, metric_col2, metric_col3, metric_col4 = st.columns(4)
 
-            metric_value = get_metric(
-                metric_name
+        rmse = get_metric("RMSE")
+
+        mae = get_metric("MAE")
+
+        r2 = get_metric("R2")
+
+        mse = get_metric("MSE")
+
+
+        with metric_col1:
+
+            st.metric(
+                "RMSE",
+                f"{float(rmse):.4f}" if rmse is not None else "N/A"
             )
 
-            if metric_value is not None:
 
-                metric_columns[index].metric(
-                    metric_name,
-                    f"{metric_value:.4f}"
-                )
+        with metric_col2:
 
-            else:
+            st.metric(
+                "MAE",
+                f"{float(mae):.4f}" if mae is not None else "N/A"
+            )
 
-                metric_columns[index].metric(
-                    metric_name,
-                    "N/A"
-                )
+
+        with metric_col3:
+
+            st.metric(
+                "R²",
+                f"{float(r2):.4f}" if r2 is not None else "N/A"
+            )
+
+
+        with metric_col4:
+
+            st.metric(
+                "MSE",
+                f"{float(mse):.4f}" if mse is not None else "N/A"
+            )
+
+
+        # =============================================
+        # 18. INPUT DATA
+        # =============================================
+
+        with st.expander("View Model Input Data"):
+
+            st.dataframe(
+                input_df,
+                use_container_width=True
+            )
 
 
     except Exception as error:
 
-        st.error(
-            f"Prediction Error: {error}"
-        )
+        st.error("Prediction Error")
+
+        st.exception(error)
 
 
-# ============================================================
-# 8. OMAR AHMED GOMAA
-# FOOTER
-# ============================================================
+# =====================================================
+# 19. FOOTER
+# =====================================================
 
 st.divider()
 
-st.markdown(
-    """
-    <div style="text-align:center; color:gray;">
+st.caption(
+    "Lyft Surge Multiplier Prediction | Machine Learning Project"
+)
 
-    Ride Surge Multiplier Predictor
-
-    <br>
-
-    Machine Learning Project
-
-    <br>
-
-    Powered by Streamlit
-
-    </div>
-    """,
-    unsafe_allow_html=True
+st.caption(
+    "Developed using Python, Scikit-learn and Streamlit."
 )

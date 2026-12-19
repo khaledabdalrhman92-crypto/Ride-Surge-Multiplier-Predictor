@@ -1,5 +1,5 @@
 {
-  "best_model": "Linear Regression",
+  "best_model": "Random Forest (tuned)",
   "numeric": [
     "distance",
     "hour",
@@ -20,6 +20,16 @@
     "source",
     "destination",
     "name"
+  ],
+  "outlier_method": "IQR Capping",
+  "outlier_columns": [
+    "distance",
+    "temp",
+    "clouds",
+    "pressure",
+    "rain",
+    "humidity",
+    "wind"
   ],
   "levels": [
     1.0,
@@ -85,9 +95,9 @@
     "wind": 6.93
   },
   "metrics": {
-    "MSE": 0.01986864868266702,
-    "RMSE": 0.140956194197584,
-    "MAE": 0.06643860429528345,
-    "R2": 0.02574348391517378
+    "MSE": 0.01990876680545032,
+    "RMSE": 0.1410984294932099,
+    "MAE": 0.06423638911155426,
+    "R2": 0.02377629715985019
   }
 }
